@@ -103,7 +103,7 @@
 <div class="wrap">
   <header class="top">
     <span class="kicker">원무팀 · 미수금 결산</span>
-    <h1>미수금 월결산 <span style="font-size:14px;font-weight:600;color:var(--muted2);letter-spacing:0">v1.6</span></h1>
+    <h1>미수금 월결산 <span style="font-size:14px;font-weight:600;color:var(--muted2);letter-spacing:0">v1.7</span></h1>
     <p class="sub">지난달 최종 보고본과 이번 달 raw 파일을 올리면, 신규·회입·이월을 가려내고 검증식이 맞아떨어지는지 확인해 결과 명단을 내려줍니다.</p>
     <span class="privacy">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8-7 10-3.5-2-7-5-7-10V6z"/></svg>
@@ -135,6 +135,8 @@
     · 전월엔 지난달 <b>최종 보고본</b>을, 당월엔 이번 달 <b>raw</b>를 넣으면 됩니다. 합계행·메모조각·회입 섹션은 자동으로 걸러냅니다.<br>
     · 당월 raw는 <b>환불금이 포함된 전체 raw</b>를 넣어야 환불상계가 됩니다. 같은 IDNO의 환불은 오래된 내원일 미수부터 차감하고, 순액이 0원 이하이면 그 환자는 미수에서 뺍니다.<br>
     · 미수사유 또는 미수관리에 <b>선퇴원</b>이 적힌 건은 미수에서 제외합니다.<br>
+    · 급종 <b>B3</b> 중 미수사유·미수관리에 <b>자상사고</b>(띄어쓰기 무관)가 적힌 직원 자상사고 건은 제외합니다.<br>
+    · 환자명에 <b>숫자, '사용금지', '중복'</b>이 들어간 비정상 차트(중복차트 등)는 제외합니다.<br>
     · 검증식(외래·입원 공통): 전월 + 신규 + 추가발생 − 완전회입 − 부분회입 = 당월
   </div>
 </div>
@@ -149,6 +151,12 @@ const GRADE_EXCLUDE=['A3','D1'];  // A3=의료급여, D1=산재 → 개인미수
 const IDNO_EXCLUDE=['333630','1167829'];  // 333630=문화숙(병원장), 1167829=우진혁 — 동명이인 방지를 위해 IDNO로 제외
 const MEMO_KEYWORDS=['선퇴원'];  // v1.6: 미수사유·미수관리 메모에서만 검사(환자명은 보지 않음)
 const memoHit=r=>{ const m=(r['미수사유']||'')+' '+(r['미수관리']||''); return MEMO_KEYWORDS.some(k=>m.includes(k)); };
+// v1.7: 급종 B3 + 직원 자상사고. '자상'만 보면 '보호자상주' 같은 메모까지 걸리므로 '자상사고'로 한정(띄어쓰기 제거 후 검사)
+const staffInjuryHit=r=>{ if(String(r['급종']||'').trim()!=='B3') return false;
+  const m=((r['미수사유']||'')+(r['미수관리']||'')).replace(/\s/g,''); return m.includes('자상사고'); };
+// v1.7: 비정상 환자명(중복차트 등). 외국인·영문·'아기가/나' 이름은 정상으로 둔다
+const badNameHit=r=>/[0-9]|사용금지|중복/.test(String(r['환자명']||''));
+const extraHit=r=> memoHit(r)||staffInjuryHit(r)||badNameHit(r);
 const DOMAIN={'외래':{extraCat:[],dept:[]}, '입원':{extraCat:['현혈미수'],dept:['SJ','SH']}};
 const OUTCOLS=['IDNO','환자명','내/입원일','퇴원일','과','급종','미수계','미수구분','담당자','미수사유'];
 
@@ -262,7 +270,7 @@ function filterDb(rows,domain){
     const mKw=KEYWORDS.some(k=>comb.includes(k));
     const m41=(r['미수금액']===41000)&&isBlank(r['미수사유']);
     const mIdno=IDNO_EXCLUDE.includes(String(r['IDNO']||'').trim());
-    const mMemo=memoHit(r);   // v1.6 선퇴원
+    const mMemo=extraHit(r);  // v1.6 선퇴원 · v1.7 B3 직원자상사고 · 비정상 환자명
     if(mCat||mDept||mGrade||mKw||m41||mIdno||mMemo) continue;
     if(isBlank(r['미수구분'])) r['미수구분']='개인미수';
     r['KEY']=keyOf(r);
@@ -295,7 +303,7 @@ function rescue(prev, filteredCurr, rawCurr, domain){
     if(KEYWORDS.some(kw=>combRaw.includes(kw))) continue;                // 키워드
     if(toInt(rr['미수계'])===41000&&isBlank(rr['미수사유'])) continue;   // 41,000 무사유
     if(IDNO_EXCLUDE.includes(String(rr['IDNO']||'').trim())) continue;   // IDNO 제외
-    if(memoHit(rr)) continue;                                            // v1.6 선퇴원
+    if(extraHit(rr)) continue;                                           // v1.6 선퇴원 · v1.7 자상사고·비정상 이름
     // 구제 (전월 사유·구분 우선, 당월 금액 사용)
     const merged = {...rr};
     merged['미수구분'] = rp['미수구분'] || merged['미수구분'];
